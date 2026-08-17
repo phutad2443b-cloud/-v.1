@@ -1,0 +1,800 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>การคิดแก้ปัญหาบีบลูกฟักทอง ชุดที่ 1 (ป.5)</title>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@400;600;800&display=swap" rel="stylesheet">
+    
+    <!-- MediaPipe for Hand Tracking -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    
+    <!-- Tone.js for Sound Effects -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    
+    <!-- Canvas Confetti for Celebration -->
+    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
+
+    <style>
+        body {
+            font-family: 'Kanit', sans-serif;
+            margin: 0;
+            overflow: hidden;
+            background-color: #0f172a;
+            touch-action: none;
+            user-select: none;
+        }
+        
+        #webcam { display: none; }
+        
+        /* Layering */
+        canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+        }
+        #bg-canvas { z-index: 1; }
+        #game-canvas { z-index: 5; pointer-events: none; }
+        #ui-layer { z-index: 20; }
+        
+        /* UI Panels */
+        .ui-layer {
+            position: absolute;
+            top: 0; left: 0; width: 100vw; height: 100vh;
+            display: flex; flex-direction: column;
+            justify-content: center; align-items: center;
+            pointer-events: none;
+        }
+        
+        .panel {
+            pointer-events: auto;
+            background: rgba(255, 255, 255, 0.95);
+            backdrop-filter: blur(12px);
+            border-radius: 2rem;
+            padding: 2.5rem;
+            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.4);
+            text-align: center;
+            max-width: 90%;
+            width: 550px;
+            animation: popIn 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            border: 3px solid rgba(255,255,255,0.6);
+        }
+
+        @keyframes popIn {
+            0% { transform: scale(0.8) translateY(20px); opacity: 0; }
+            100% { transform: scale(1) translateY(0); opacity: 1; }
+        }
+
+        /* Shake animation for wrong answer */
+        .shake {
+            animation: shake 0.5s cubic-bezier(.36,.07,.19,.97) both;
+        }
+        @keyframes shake {
+            10%, 90% { transform: translate3d(-5px, 0, 0); }
+            20%, 80% { transform: translate3d(10px, 0, 0); }
+            30%, 50%, 70% { transform: translate3d(-15px, 0, 0); }
+            40%, 60% { transform: translate3d(15px, 0, 0); }
+        }
+
+        .btn {
+            background: linear-gradient(135deg, #ef4444, #f59e0b);
+            color: white;
+            font-weight: 800;
+            font-size: 1.5rem;
+            padding: 1rem 3rem;
+            border-radius: 9999px;
+            border: none;
+            cursor: pointer;
+            transition: all 0.2s;
+            box-shadow: 0 10px 20px rgba(245, 158, 11, 0.3);
+            margin-top: 1.5rem;
+            text-shadow: 1px 1px 2px rgba(0,0,0,0.2);
+        }
+
+        .btn:hover {
+            transform: translateY(-3px) scale(1.05);
+            box-shadow: 0 15px 25px rgba(245, 158, 11, 0.5);
+        }
+
+        .hidden { display: none !important; }
+
+        /* Game HUD */
+        #hud-top {
+            position: absolute;
+            top: 2rem;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 15;
+            width: 90%;
+            max-width: 800px;
+            background: rgba(255, 255, 255, 0.9);
+            backdrop-filter: blur(10px);
+            padding: 1.5rem 2rem;
+            border-radius: 1.5rem;
+            text-align: center;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.2);
+            border: 4px solid #3b82f6;
+        }
+
+        .question-text {
+            font-size: 1.8rem;
+            font-weight: 800;
+            color: #1e293b;
+            margin: 0;
+            line-height: 1.3;
+        }
+
+        .level-badge {
+            position: absolute;
+            top: -15px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: #3b82f6;
+            color: white;
+            padding: 0.25rem 1.5rem;
+            border-radius: 999px;
+            font-weight: 800;
+            font-size: 1.2rem;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Hidden Video Element -->
+    <video id="webcam" autoplay playsinline></video>
+    
+    <!-- Canvases -->
+    <canvas id="bg-canvas"></canvas>
+    <canvas id="game-canvas"></canvas>
+
+    <!-- Game HUD -->
+    <div id="hud-top" class="hidden">
+        <div class="level-badge">ด่าน <span id="hud-level">1</span>/3 | ข้อ <span id="hud-question">1</span>/3</div>
+        <h2 id="question-display" class="question-text">คำถามจะแสดงที่นี่?</h2>
+    </div>
+
+    <!-- UI Overlay Layer -->
+    <div id="ui-layer" class="ui-layer">
+        
+        <!-- Start Screen -->
+        <div id="screen-start" class="panel">
+            <div class="text-7xl mb-2">🎃👌</div>
+            <h1 class="text-4xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-red-500 to-yellow-500 mb-2">บีบลูกฟักทองแก้ปัญหา</h1>
+            <p class="text-gray-600 mb-6 font-semibold text-lg">ชุดที่ 1 (ป.5)</p>
+            
+            <div class="bg-slate-50 text-slate-800 p-5 rounded-2xl text-left text-base mb-6 border border-slate-200 shadow-inner">
+                <strong class="text-lg block mb-2 text-indigo-600">🎮 วิธีเล่น:</strong>
+                <ul class="list-disc pl-5 space-y-2">
+                    <li>อนุญาตให้ระบบใช้งานกล้อง 📷</li>
+                    <li>หาคำตอบที่ถูกต้องจาก <strong>ลูกฟักทองที่ลอยขึ้นมา</strong></li>
+                    <li>เลื่อนมือไปที่ลูกฟักทอง แล้ว <strong>จีบนิ้ว (นิ้วชี้แตะนิ้วโป้ง)</strong> เพื่อบีบให้แตก! 💥</li>
+                </ul>
+            </div>
+            
+            <button id="btn-start" class="btn">เริ่มเล่นเกม 🚀</button>
+            <p id="loading-text" class="text-red-500 mt-6 font-bold text-lg hidden animate-pulse">กำลังเชื่อมต่อกล้อง... ⏳</p>
+        </div>
+
+        <!-- Question Screen (New) -->
+        <div id="screen-question" class="panel hidden border-blue-400">
+            <div class="text-7xl mb-4 animate-bounce">❓</div>
+            <h2 class="text-3xl font-extrabold text-blue-600 mb-4">ข้อที่ <span id="big-question-num">1</span></h2>
+            <p id="big-question-text" class="text-3xl font-bold text-gray-800 mb-8 leading-relaxed"></p>
+            <p class="text-gray-500 font-semibold animate-pulse text-lg">กำลังเตรียมลูกฟักทอง... 🎃</p>
+        </div>
+
+        <!-- Next Level Screen -->
+        <div id="screen-next" class="panel hidden">
+            <div class="text-7xl mb-4">🌟👏</div>
+            <h2 class="text-4xl font-extrabold text-green-500 mb-4">ผ่านด่าน!</h2>
+            <p class="text-gray-600 mb-8 text-xl font-medium">คุณตอบคำถามได้ถูกต้องหมดเลย<br>เตรียมตัวบีบลูกฟักทองด่านต่อไป!</p>
+            <button id="btn-next" class="btn">ลุยด่านต่อไป ➡️</button>
+        </div>
+
+        <!-- Victory Screen -->
+        <div id="screen-win" class="panel hidden">
+            <div class="text-8xl mb-4">🏆🎃</div>
+            <h2 class="text-5xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-yellow-400 to-orange-500 mb-4">ชนะเลิศ!</h2>
+            <p class="text-gray-600 mb-8 text-xl font-medium">ยอดเยี่ยมมาก! คุณมีความรู้เรื่อง<br>การออกแบบและเทคโนโลยีเต็มเปี่ยม!</p>
+            <button id="btn-restart" class="btn">เล่นใหม่อีกครั้ง 🔄</button>
+        </div>
+    </div>
+
+    <script>
+        // --- Game Data ---
+        const GAME_DATA = [
+            // Level 1
+            [
+                { q: "ลูกบิดประตูใช้หลักการของเครื่องกลใด?", ans: "ล้อและเพลา", choices: ["ล้อและเพลา", "รอกเดี่ยว", "คานงัด"] },
+                { q: "วงจรไฟฟ้าอย่างง่ายต้องมีส่วนใดเป็นแหล่งพลังงาน?", ans: "ถ่านไฟฉาย", choices: ["สวิตช์", "สายไฟ", "ถ่านไฟฉาย"] },
+                { q: "อุปกรณ์ใดใช้เปิดปิดทางเดินของกระแสไฟฟ้า?", ans: "สวิตช์", choices: ["แบตเตอรี่", "สวิตช์", "หลอดไฟ"] }
+            ],
+            // Level 2
+            [
+                { q: "ถ้าถอดหลอดออกจากวงจรอนุกรมจะเกิดอะไร?", ans: "ไฟดับหมด", choices: ["สว่างขึ้น", "ไฟดับหมด", "ไม่เปลี่ยน"] },
+                { q: "การต่อหลอดไฟแบบใดที่หลอดหนึ่งขาดหลอดอื่นยังติด?", ans: "แบบขนาน", choices: ["แบบผสม", "แบบอนุกรม", "แบบขนาน"] },
+                { q: "ขั้วของถ่านไฟฉายมีกี่ขั้ว?", ans: "สองขั้ว", choices: ["สามขั้ว", "หนึ่งขั้ว", "สองขั้ว"] }
+            ],
+            // Level 3
+            [
+                { q: "สายไฟหุ้มด้วยพลาสติกเพื่อจุดประสงค์ใด?", ans: "ป้องกันไฟดูด", choices: ["ให้สวยงาม", "เพิ่มกระแส", "ป้องกันไฟดูด"] },
+                { q: "อุปกรณ์ใดตัดวงจรเมื่อกระแสไฟเกินกำหนด?", ans: "ฟิวส์", choices: ["ปลั๊กพ่วง", "ฟิวส์", "หลอดไฟ"] },
+                { q: "เหตุใดจึงไม่ควรจับปลั๊กไฟด้วยมือเปียก?", ans: "น้ำนำไฟฟ้า", choices: ["ปลั๊กจะลื่น", "น้ำนำไฟฟ้า", "ไฟจะหรี่"] }
+            ]
+        ];
+
+        // --- State Variables ---
+        let currentLevel = 0;
+        let currentQuestionIdx = 0;
+        let gameState = 'START'; // START, LOADING, PLAYING, TRANSITION, NEXT, WIN
+        
+        let balloons = [];
+        let handCursor = { x: -100, y: -100, isPinching: false };
+        let wasPinching = false;
+        
+        // Canvas & Contexts
+        let bgCanvas, bgCtx;
+        let gameCanvas, gameCtx;
+        let videoEl;
+        
+        // Systems
+        let camera, hands;
+        let synth;
+        let isAudioInit = false;
+
+        // UI Elements
+        const uiLayer = document.getElementById('ui-layer');
+        const screenStart = document.getElementById('screen-start');
+        const screenQuestion = document.getElementById('screen-question'); // Added
+        const screenNext = document.getElementById('screen-next');
+        const screenWin = document.getElementById('screen-win');
+        const hudTop = document.getElementById('hud-top');
+        const questionDisplay = document.getElementById('question-display');
+        const bigQuestionNum = document.getElementById('big-question-num'); // Added
+        const bigQuestionText = document.getElementById('big-question-text'); // Added
+        const bodyEl = document.body;
+
+        // Colors for pumpkins
+        const BALLOON_COLORS = [
+            '#f97316', // Orange
+            '#ea580c', // Dark Orange
+            '#f59e0b', // Amber
+            '#fb923c', // Light Orange
+            '#d97706', // Yellowish Orange
+            '#c2410c'  // Rust
+        ];
+
+        function initAudio() {
+            if (isAudioInit) return;
+            synth = new Tone.PolySynth(Tone.Synth).toDestination();
+            synth.volume.value = -8;
+            Tone.start();
+            isAudioInit = true;
+        }
+
+        function playSound(type) {
+            if (!synth) return;
+            const now = Tone.now();
+            switch(type) {
+                case 'pop':
+                    synth.triggerAttackRelease("C6", "32n", now);
+                    synth.triggerAttackRelease("E6", "32n", now + 0.05);
+                    break;
+                case 'wrong':
+                    synth.triggerAttackRelease("C3", "8n", now);
+                    synth.triggerAttackRelease("G2", "4n", now + 0.1);
+                    break;
+                case 'win_level':
+                    synth.triggerAttackRelease("C5", "8n", now);
+                    synth.triggerAttackRelease("E5", "8n", now + 0.2);
+                    synth.triggerAttackRelease("G5", "4n", now + 0.4);
+                    break;
+                case 'win_game':
+                    synth.triggerAttackRelease(["C4", "E4", "G4"], "8n", now);
+                    synth.triggerAttackRelease(["F4", "A4", "C5"], "8n", now + 0.2);
+                    synth.triggerAttackRelease(["G4", "B4", "D5"], "4n", now + 0.4);
+                    synth.triggerAttackRelease(["C5", "E5", "G5", "C6"], "2n", now + 0.6);
+                    break;
+            }
+        }
+
+        function speak(text) {
+            if ('speechSynthesis' in window) {
+                window.speechSynthesis.cancel();
+                const utterance = new SpeechSynthesisUtterance(text);
+                utterance.lang = 'th-TH';
+                utterance.rate = 1.0;
+                window.speechSynthesis.speak(utterance);
+            }
+        }
+
+        async function setupCameraAndTracking() {
+            videoEl = document.getElementById('webcam');
+            
+            hands = new Hands({locateFile: (file) => {
+                return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+            }});
+            
+            hands.setOptions({
+                maxNumHands: 1,
+                modelComplexity: 1,
+                minDetectionConfidence: 0.7,
+                minTrackingConfidence: 0.7
+            });
+            
+            hands.onResults(onHandResults);
+
+            camera = new Camera(videoEl, {
+                onFrame: async () => {
+                    if(gameState === 'PLAYING' || gameState === 'TRANSITION') {
+                        await hands.send({image: videoEl});
+                    }
+                },
+                width: 640,
+                height: 480
+            });
+            
+            await camera.start();
+        }
+
+        function onHandResults(results) {
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const landmarks = results.multiHandLandmarks[0];
+                
+                const indexTip = landmarks[8];
+                const thumbTip = landmarks[4];
+                
+                // Video is drawn horizontally mirrored, so we mirror X
+                const x = (1 - indexTip.x) * window.innerWidth;
+                const y = indexTip.y * window.innerHeight;
+                
+                // Calculate distance for pinch
+                const dx = indexTip.x - thumbTip.x;
+                const dy = indexTip.y - thumbTip.y;
+                const distance = Math.sqrt(dx*dx + dy*dy);
+                
+                handCursor.x = x;
+                handCursor.y = y;
+                handCursor.isPinching = distance < 0.055; // Pinch threshold
+                
+            } else {
+                handCursor.x = -100;
+                handCursor.y = -100;
+                handCursor.isPinching = false;
+            }
+        }
+
+        class Balloon {
+            constructor(text, isCorrect, index, total) {
+                this.text = text;
+                this.isCorrect = isCorrect;
+                
+                // Responsive size
+                this.baseRadius = Math.min(window.innerWidth, window.innerHeight) * 0.12;
+                this.baseRadius = Math.max(60, Math.min(this.baseRadius, 120));
+                
+                // Distribute horizontally evenly
+                const sectionWidth = window.innerWidth / total;
+                const margin = this.baseRadius;
+                const minX = (index * sectionWidth) + margin;
+                const maxX = ((index + 1) * sectionWidth) - margin;
+                
+                this.x = minX + Math.random() * (maxX - minX);
+                // Start below screen, staggered
+                this.y = window.innerHeight + this.baseRadius * 2 + (Math.random() * 200);
+                
+                this.color = BALLOON_COLORS[Math.floor(Math.random() * BALLOON_COLORS.length)];
+                
+                // Speed based on level
+                this.speedY = (2 + currentLevel * 0.8) + (Math.random() * 1);
+                this.wobbleSpeed = 0.02 + (Math.random() * 0.02);
+                this.wobbleAmount = 1 + (Math.random() * 2);
+                this.wobbleTime = Math.random() * Math.PI * 2;
+                
+                this.popped = false;
+                this.scale = 1;
+            }
+            
+            update() {
+                if (this.popped) {
+                    this.scale -= 0.1;
+                    return;
+                }
+                
+                this.wobbleTime += this.wobbleSpeed;
+                this.y -= this.speedY;
+                this.x += Math.sin(this.wobbleTime) * this.wobbleAmount;
+                
+                // Wrap around to bottom if it goes off top
+                if (this.y < -this.baseRadius * 3) {
+                    this.y = window.innerHeight + this.baseRadius;
+                }
+            }
+            
+            draw(ctx) {
+                if (this.scale <= 0) return;
+                
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                ctx.scale(this.scale, this.scale);
+                
+                // Pumpkin Stem
+                ctx.fillStyle = '#15803d'; // Green
+                ctx.beginPath();
+                ctx.rect(-this.baseRadius * 0.1, -this.baseRadius * 1.15, this.baseRadius * 0.2, this.baseRadius * 0.25);
+                ctx.fill();
+                
+                // Pumpkin Body (overlapping ellipses)
+                ctx.fillStyle = this.color;
+                ctx.strokeStyle = '#9a3412';
+                ctx.lineWidth = 2;
+
+                // Back/side segments
+                ctx.beginPath(); ctx.ellipse(-this.baseRadius * 0.5, 0, this.baseRadius * 0.4, this.baseRadius * 0.9, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+                ctx.beginPath(); ctx.ellipse(this.baseRadius * 0.5, 0, this.baseRadius * 0.4, this.baseRadius * 0.9, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+                
+                // Middle segments
+                ctx.beginPath(); ctx.ellipse(-this.baseRadius * 0.25, 0, this.baseRadius * 0.4, this.baseRadius, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+                ctx.beginPath(); ctx.ellipse(this.baseRadius * 0.25, 0, this.baseRadius * 0.4, this.baseRadius, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+                
+                // Center segment
+                ctx.beginPath(); ctx.ellipse(0, 0, this.baseRadius * 0.4, this.baseRadius * 1.05, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+                
+                // Text
+                ctx.fillStyle = '#ffffff';
+                ctx.font = `bold ${this.baseRadius * 0.35}px Kanit`;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                
+                // Text Shadow for readability
+                ctx.shadowColor = 'rgba(0,0,0,0.8)';
+                ctx.shadowBlur = 5;
+                ctx.shadowOffsetX = 1;
+                ctx.shadowOffsetY = 1;
+                
+                // Handle multi-line if text is long
+                let text = this.text;
+                if(text.length > 10) {
+                    ctx.font = `bold ${this.baseRadius * 0.28}px Kanit`;
+                }
+                ctx.fillText(text, 0, 0);
+                
+                ctx.restore();
+            }
+        }
+
+        function loadQuestion() {
+            balloons = [];
+            const qData = GAME_DATA[currentLevel][currentQuestionIdx];
+            
+            // Update HUD text
+            questionDisplay.innerText = qData.q;
+            document.getElementById('hud-level').innerText = currentLevel + 1;
+            document.getElementById('hud-question').innerText = currentQuestionIdx + 1;
+            
+            // Update Big Question Screen text
+            bigQuestionNum.innerText = currentQuestionIdx + 1;
+            bigQuestionText.innerText = qData.q;
+            
+            // Set state to show question
+            gameState = 'SHOW_QUESTION';
+            showScreen(screenQuestion);
+            
+            // Read the question
+            speak(`ข้อที่ ${currentQuestionIdx + 1} ... ${qData.q}`);
+            
+            // Wait 4 seconds for user to read/hear, then start the level
+            setTimeout(() => {
+                // Shuffle choices
+                let choices = [...qData.choices];
+                choices.sort(() => Math.random() - 0.5);
+                
+                // Create balloons
+                choices.forEach((choice, index) => {
+                    let isCorrect = (choice === qData.ans);
+                    balloons.push(new Balloon(choice, isCorrect, index, choices.length));
+                });
+                
+                gameState = 'PLAYING';
+                showScreen(null); // Hide UI layer, show game
+                
+                // Read instruction after showing balloons
+                setTimeout(() => {
+                    if (gameState === 'PLAYING') {
+                        speak("จีบลูกฟักทองคำตอบที่ถูกต้อง");
+                    }
+                }, 500);
+                
+            }, 4000);
+        }
+
+        function checkInteractions() {
+            if (gameState !== 'PLAYING') return;
+
+            // Only trigger on new pinch
+            if (handCursor.isPinching && !wasPinching) {
+                // Check collision with balloons (from front to back, usually last rendered is top, but here it doesn't matter much)
+                for (let i = 0; i < balloons.length; i++) {
+                    let b = balloons[i];
+                    if (b.popped) continue;
+                    
+                    let dx = handCursor.x - b.x;
+                    let dy = handCursor.y - b.y;
+                    // Slightly larger hit radius than visual radius for easier playing
+                    let dist = Math.sqrt(dx*dx + dy*dy);
+                    
+                    if (dist < b.baseRadius * 1.2) {
+                        handleBalloonPop(b);
+                        break; // Only pop one at a time
+                    }
+                }
+            }
+            
+            wasPinching = handCursor.isPinching;
+        }
+
+        function handleBalloonPop(balloon) {
+            balloon.popped = true;
+            
+            // Confetti location
+            const burstConfetti = (colors) => {
+                confetti({
+                    particleCount: 50,
+                    spread: 60,
+                    origin: { 
+                        x: balloon.x / window.innerWidth,
+                        y: balloon.y / window.innerHeight
+                    },
+                    colors: colors
+                });
+            };
+
+            if (balloon.isCorrect) {
+                playSound('pop');
+                burstConfetti(['#10b981', '#f59e0b', '#ffffff']);
+                speak("ถูกต้องเก่งมาก");
+                
+                // Transition to next question or level
+                gameState = 'TRANSITION';
+                setTimeout(() => {
+                    currentQuestionIdx++;
+                    if (currentQuestionIdx >= GAME_DATA[currentLevel].length) {
+                        levelComplete();
+                    } else {
+                        loadQuestion();
+                    }
+                }, 1500);
+                
+            } else {
+                playSound('wrong');
+                burstConfetti(['#ef4444', '#000000']);
+                speak("ยังไม่ถูกจ้ะ ลองใหม่นะ");
+                
+                // Screen shake effect
+                bodyEl.classList.add('shake');
+                setTimeout(() => {
+                    bodyEl.classList.remove('shake');
+                }, 500);
+            }
+        }
+
+        function setupCanvases() {
+            bgCanvas = document.getElementById('bg-canvas');
+            bgCtx = bgCanvas.getContext('2d');
+            gameCanvas = document.getElementById('game-canvas');
+            gameCtx = gameCanvas.getContext('2d');
+
+            resizeCanvases();
+            window.addEventListener('resize', resizeCanvases);
+        }
+
+        function resizeCanvases() {
+            bgCanvas.width = window.innerWidth;
+            bgCanvas.height = window.innerHeight;
+            gameCanvas.width = window.innerWidth;
+            gameCanvas.height = window.innerHeight;
+            
+            // Re-adjust active balloons X positions if resizing during gameplay
+            if(balloons.length > 0) {
+                 const sectionWidth = window.innerWidth / balloons.length;
+                 balloons.forEach((b, i) => {
+                     // Just keep them in bounds roughly
+                     b.x = Math.max(b.baseRadius, Math.min(window.innerWidth - b.baseRadius, b.x));
+                 });
+            }
+        }
+
+        function drawGameLoop() {
+            requestAnimationFrame(drawGameLoop);
+
+            // 1. Draw Camera Feed
+            bgCtx.clearRect(0, 0, bgCanvas.width, bgCanvas.height);
+            if (videoEl && videoEl.readyState >= 2) {
+                bgCtx.save();
+                bgCtx.translate(bgCanvas.width, 0);
+                bgCtx.scale(-1, 1);
+                
+                // Cover aspect ratio
+                const vRatio = videoEl.videoWidth / videoEl.videoHeight;
+                const cRatio = bgCanvas.width / bgCanvas.height;
+                let drawW, drawH, drawX, drawY;
+                
+                if (cRatio > vRatio) {
+                    drawW = bgCanvas.width;
+                    drawH = drawW / vRatio;
+                    drawX = 0;
+                    drawY = (bgCanvas.height - drawH) / 2;
+                } else {
+                    drawH = bgCanvas.height;
+                    drawW = drawH * vRatio;
+                    drawX = (bgCanvas.width - drawW) / 2;
+                    drawY = 0;
+                }
+                
+                bgCtx.drawImage(videoEl, drawX, drawY, drawW, drawH);
+                bgCtx.restore();
+                
+                // Dark overlay to make balloons pop
+                bgCtx.fillStyle = 'rgba(15, 23, 42, 0.4)';
+                bgCtx.fillRect(0, 0, bgCanvas.width, bgCanvas.height);
+            } else {
+                bgCtx.fillStyle = '#0f172a';
+                bgCtx.fillRect(0, 0, bgCanvas.width, bgCanvas.height);
+            }
+
+            // 2. Game Logic
+            if (gameState === 'PLAYING' || gameState === 'TRANSITION') {
+                checkInteractions();
+            }
+
+            // 3. Render Game Layer
+            gameCtx.clearRect(0, 0, gameCanvas.width, gameCanvas.height);
+            
+            if (gameState === 'PLAYING' || gameState === 'TRANSITION') {
+                // Update & Draw Balloons
+                balloons.forEach(b => {
+                    if (!b.popped || b.scale > 0) {
+                        b.update();
+                        b.draw(gameCtx);
+                    }
+                });
+            }
+
+            // Draw Hand Cursor
+            if (handCursor.x > 0 && (gameState === 'PLAYING' || gameState === 'TRANSITION')) {
+                gameCtx.beginPath();
+                const r = handCursor.isPinching ? 10 : 18;
+                gameCtx.arc(handCursor.x, handCursor.y, r, 0, Math.PI * 2);
+                
+                if (handCursor.isPinching) {
+                    gameCtx.fillStyle = 'rgba(239, 68, 68, 0.8)'; // Red pinch
+                    gameCtx.strokeStyle = '#fff';
+                    gameCtx.lineWidth = 4;
+                } else {
+                    gameCtx.fillStyle = 'rgba(255, 255, 255, 0.5)'; // White open
+                    gameCtx.strokeStyle = '#3b82f6';
+                    gameCtx.lineWidth = 3;
+                }
+                gameCtx.fill();
+                gameCtx.stroke();
+                
+                // Target reticle ring
+                gameCtx.beginPath();
+                gameCtx.arc(handCursor.x, handCursor.y, r + 10, 0, Math.PI * 2);
+                gameCtx.strokeStyle = handCursor.isPinching ? 'rgba(239, 68, 68, 0.4)' : 'rgba(255, 255, 255, 0.2)';
+                gameCtx.lineWidth = 2;
+                gameCtx.stroke();
+            }
+        }
+
+        function showScreen(screenEl) {
+            screenStart.classList.add('hidden');
+            screenQuestion.classList.add('hidden'); // Added
+            screenNext.classList.add('hidden');
+            screenWin.classList.add('hidden');
+            
+            if (screenEl) {
+                screenEl.classList.remove('hidden');
+                uiLayer.classList.remove('hidden');
+            } else {
+                uiLayer.classList.add('hidden');
+            }
+            
+            if (gameState === 'PLAYING' || gameState === 'TRANSITION') {
+                hudTop.classList.remove('hidden');
+            } else {
+                hudTop.classList.add('hidden');
+            }
+        }
+
+        function startGame() {
+            currentLevel = 0;
+            currentQuestionIdx = 0;
+            showScreen(null);
+            loadQuestion();
+        }
+
+        function levelComplete() {
+            if (currentLevel < GAME_DATA.length - 1) {
+                playSound('win_level');
+                gameState = 'NEXT';
+                speak(`เก่งมาก ผ่านด่านที่ ${currentLevel + 1} แล้ว`);
+                
+                confetti({
+                    particleCount: 100, spread: 80, origin: { y: 0.5 },
+                    colors: ['#3b82f6', '#10b981', '#f59e0b']
+                });
+                
+                showScreen(screenNext);
+            } else {
+                playSound('win_game');
+                gameState = 'WIN';
+                speak("สุดยอด คุณเคลียร์เกมบีบลูกฟักทองได้ครบทุกด่านแล้ว!");
+                
+                showScreen(screenWin);
+                
+                // Continuous confetti
+                let duration = 3 * 1000;
+                let end = Date.now() + duration;
+                (function frame() {
+                    confetti({ particleCount: 5, angle: 60, spread: 55, origin: { x: 0 }});
+                    confetti({ particleCount: 5, angle: 120, spread: 55, origin: { x: 1 }});
+                    if (Date.now() < end) requestAnimationFrame(frame);
+                }());
+            }
+        }
+
+        // --- Event Listeners & Init ---
+        window.onload = () => {
+            setupCanvases();
+            requestAnimationFrame(drawGameLoop);
+        };
+
+        document.getElementById('btn-start').addEventListener('click', async () => {
+            initAudio();
+            playSound('pop');
+            
+            document.getElementById('btn-start').classList.add('hidden');
+            document.getElementById('loading-text').classList.remove('hidden');
+            gameState = 'LOADING';
+
+            try {
+                await setupCameraAndTracking();
+                setTimeout(() => {
+                    startGame();
+                }, 1000); // Give camera time to stabilize
+            } catch (err) {
+                console.error("Camera Error:", err);
+                alert("ไม่สามารถเข้าถึงกล้องได้ กรุณาอนุญาตให้ใช้งานกล้องเพื่อเล่นเกมครับ");
+                document.getElementById('btn-start').classList.remove('hidden');
+                document.getElementById('loading-text').classList.add('hidden');
+                gameState = 'START';
+            }
+        });
+
+        document.getElementById('btn-next').addEventListener('click', () => {
+            initAudio();
+            playSound('pop');
+            currentLevel++;
+            currentQuestionIdx = 0;
+            showScreen(null);
+            loadQuestion();
+        });
+
+        document.getElementById('btn-restart').addEventListener('click', () => {
+            initAudio();
+            playSound('pop');
+            startGame();
+        });
+
+    </script>
+</body>
+</html>
